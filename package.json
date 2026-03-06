@@ -1,0 +1,14 @@
+{
+  "name": "intellicode",
+  "version": "1.0.0",
+  "private": true,
+  "description": "AI-Powered Python Compiler — DeepSeek R1 via OpenRouter",
+  "scripts": {
+    "dev":         "concurrently -n BACK,FRONT -c cyan,magenta \"npm run dev --workspace=backend\" \"npm run dev --workspace=frontend\"",
+    "build":       "npm run build --workspace=frontend",
+    "start":       "npm run start --workspace=backend",
+    "install:all": "npm install && npm install --workspace=frontend && npm install --workspace=backend"
+  },
+  "workspaces": ["frontend", "backend"],
+  "devDependencies": { "concurrently": "^8.2.2" }
+}

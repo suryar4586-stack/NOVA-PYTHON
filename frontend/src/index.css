@@ -1,0 +1,156 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* ── Design tokens ─────────────────────────────────────── */
+:root {
+  --s0:      #080b0f;
+  --s1:      #0d1117;
+  --s2:      #121920;
+  --s3:      #182030;
+  --s4:      #1e2d40;
+  --sb:      #152030;
+
+  --teal:    #00e5c8;
+  --amber:   #f5a623;
+  --crimson: #f04040;
+  --ice:     #7ecfff;
+  --ghost:   #3a5570;
+  --muted:   #4a6380;
+  --faint:   #243040;
+
+  --text:    #c8daea;
+  --text2:   #7090a8;
+  --text3:   #3a5570;
+}
+
+/* ── Scrollbars ────────────────────────────────────────── */
+* { scrollbar-width: thin; scrollbar-color: var(--faint) transparent; }
+::-webkit-scrollbar       { width: 4px; height: 4px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: var(--faint); border-radius: 2px; }
+::-webkit-scrollbar-thumb:hover { background: var(--ghost); }
+
+/* ── Monaco surface overrides ──────────────────────────── */
+.monaco-editor,
+.monaco-editor-background,
+.monaco-editor .margin { background-color: var(--s1) !important; }
+
+/* ── Typewriter cursor ─────────────────────────────────── */
+.typewriter::after {
+  content: "█";
+  color: var(--teal);
+  font-size: .75em;
+  animation: blink 1s step-end infinite;
+}
+@keyframes blink { 0%,100%{opacity:1} 50%{opacity:0} }
+
+/* ── Terminal output lines ─────────────────────────────── */
+.tline {
+  display: flex;
+  gap: 10px;
+  font-family: 'IBM Plex Mono', monospace;
+  font-size: .76rem;
+  line-height: 1.7;
+}
+.tline-num    { color: var(--text3); min-width: 22px; text-align: right; user-select: none; flex-shrink: 0; }
+.tline-stdout { color: var(--text); }
+.tline-stderr { color: var(--crimson); }
+.tline-info   { color: var(--ice); }
+.tline-success{ color: var(--teal); }
+
+/* ── AI card sections ──────────────────────────────────── */
+.ai-section {
+  border: 1px solid var(--faint);
+  border-radius: 8px;
+  overflow: hidden;
+  animation: slideUp .2s ease forwards;
+}
+.ai-section-head {
+  padding: 6px 14px;
+  font-family: 'IBM Plex Mono', monospace;
+  font-size: .65rem;
+  font-weight: 600;
+  letter-spacing: .12em;
+  text-transform: uppercase;
+  border-bottom: 1px solid var(--faint);
+}
+.ai-section-body {
+  padding: 12px 14px;
+  font-size: .82rem;
+  line-height: 1.7;
+  color: var(--text);
+}
+
+/* ── Code block in AI panel ────────────────────────────── */
+.ai-code {
+  background: #050810;
+  border: 1px solid var(--faint);
+  border-radius: 6px;
+  padding: 10px 14px;
+  font-family: 'IBM Plex Mono', monospace;
+  font-size: .74rem;
+  line-height: 1.75;
+  color: #a0e0c8;
+  white-space: pre;
+  overflow-x: auto;
+}
+
+/* ── Reasoning disclosure (DeepSeek R1 think block) ─────── */
+.think-toggle {
+  font-family: 'IBM Plex Mono', monospace;
+  font-size: .68rem;
+  color: var(--ghost);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 0;
+  user-select: none;
+  transition: color .15s;
+}
+.think-toggle:hover { color: var(--muted); }
+.think-body {
+  font-family: 'IBM Plex Mono', monospace;
+  font-size: .7rem;
+  line-height: 1.65;
+  color: var(--ghost);
+  border-left: 2px solid var(--faint);
+  padding-left: 10px;
+  margin-top: 4px;
+  white-space: pre-wrap;
+  max-height: 240px;
+  overflow-y: auto;
+}
+
+/* ── Inline code chip ──────────────────────────────────── */
+.code-chip {
+  font-family: 'IBM Plex Mono', monospace;
+  font-size: .76em;
+  background: #0a1020;
+  border: 1px solid var(--faint);
+  border-radius: 3px;
+  padding: 1px 5px;
+  color: #90c8f0;
+  margin: 0 2px;
+}
+
+/* ── Tab highlight bar ─────────────────────────────────── */
+.tab-active  { border-bottom: 2px solid var(--teal); color: var(--text); }
+.tab-inactive{ border-bottom: 2px solid transparent; color: var(--muted); }
+
+/* ── Kbd badge ─────────────────────────────────────────── */
+.kbd {
+  font-family: 'IBM Plex Mono', monospace;
+  font-size: .65rem;
+  background: var(--s3);
+  border: 1px solid var(--s4);
+  border-radius: 3px;
+  padding: 1px 5px;
+  color: var(--muted);
+}
+
+@keyframes slideUp {
+  from { opacity:0; transform:translateY(5px); }
+  to   { opacity:1; transform:none; }
+}
