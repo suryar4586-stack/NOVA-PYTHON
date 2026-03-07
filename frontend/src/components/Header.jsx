@@ -8,8 +8,8 @@ const Spin = () => (
 );
 
 export default memo(function Header({
-  onRun, onAIAnalyze, onClear, onModelClick,
-  isRunning, isStreaming, pyodideReady, errCount, selectedModel,
+  onRun, onAIAnalyze, onOpenFile, onSaveFile, onClear, onModelClick,
+  isRunning, isStreaming, errCount, selectedModel,
 }) {
   const modelShort = (selectedModel || "").split("/").pop() || selectedModel;
 
@@ -21,7 +21,7 @@ export default memo(function Header({
       <div className="flex items-center gap-2 mr-1">
         <div className="font-display text-base tracking-tight"
           style={{ color:"var(--teal)", textShadow:"0 0 12px rgba(0,229,200,.35)" }}>
-          INTELLICODE
+          NOVA
         </div>
         <div className="text-xs font-code"
           style={{ color:"var(--ghost)", letterSpacing:"1.5px" }}>
@@ -33,13 +33,6 @@ export default memo(function Header({
 
       {/* Status pills */}
       <div className="flex items-center gap-2 flex-1 min-w-0">
-        <StatusPill
-          active={pyodideReady}
-          activeColor="var(--teal)"
-          inactiveColor="var(--amber)"
-          label={pyodideReady ? "PYODIDE" : "LOADING"}
-          dot
-        />
         <StatusPill label="OPENROUTER" color="var(--ice)" />
         <button onClick={onModelClick}
           className="flex items-center gap-1.5 px-2 py-1 rounded text-xs font-code transition-colors"
@@ -61,7 +54,17 @@ export default memo(function Header({
 
       {/* Actions */}
       <div className="flex items-center gap-2">
-        <Btn onClick={onRun} disabled={isRunning || !pyodideReady}
+        <Btn onClick={onOpenFile}
+          style={{ background:"var(--s3)", border:"1px solid var(--s4)", color:"var(--text)" }}
+          hoverStyle={{ borderColor:"var(--ice)", boxShadow:"0 0 10px rgba(126,207,255,.12)" }}>
+          FILE 
+        </Btn>
+        <Btn onClick={onSaveFile}
+          style={{ background:"var(--s3)", border:"1px solid var(--s4)", color:"var(--text)" }}
+          hoverStyle={{ borderColor:"var(--ice)", boxShadow:"0 0 10px rgba(126,207,255,.12)" }}>
+          SAVE
+        </Btn>
+        <Btn onClick={onRun} disabled={isRunning}
           style={{ background:"var(--teal)", color:"#040810" }}
           hoverStyle={{ boxShadow:"0 0 14px rgba(0,229,200,.4)" }}>
           {isRunning ? <><Spin /> RUN…</> : <>▶ RUN</>}

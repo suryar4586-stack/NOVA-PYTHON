@@ -5,8 +5,9 @@ import AIPanel from "./AIPanel.jsx";
 export default memo(function RightPanel({
   activeTab, onTabChange,
   output, isRunning,
-  aiResult, aiStatus, isStreaming, streamText, reasoningText,
-  onApplyFix, onClearOutput, onClearAI,
+  hasInputCalls, stdinValue, stdinPromptTemplate, onStdinChange,
+  aiResult, aiStatus, fixStatus, isStreaming, streamText, reasoningText,
+  onApplyFix, onFixAllErrors, onClearOutput, onClearAI,
   errCount,
 }) {
   const tabs = [
@@ -58,14 +59,23 @@ export default memo(function RightPanel({
       {/* Panels — both mounted, toggled via CSS for instant switching */}
       <div className="flex-1 overflow-hidden relative">
         <div className={`absolute inset-0 transition-opacity duration-150 ${activeTab==="output"?"opacity-100 pointer-events-auto":"opacity-0 pointer-events-none"}`}>
-          <OutputConsole output={output} isRunning={isRunning}/>
+          <OutputConsole
+            output={output}
+            isRunning={isRunning}
+            hasInputCalls={hasInputCalls}
+            stdinValue={stdinValue}
+            stdinPromptTemplate={stdinPromptTemplate}
+            onStdinChange={onStdinChange}
+          />
         </div>
         <div className={`absolute inset-0 transition-opacity duration-150 ${activeTab==="ai"?"opacity-100 pointer-events-auto":"opacity-0 pointer-events-none"}`}>
           <AIPanel
             aiResult={aiResult} aiStatus={aiStatus}
+            fixStatus={fixStatus}
             isStreaming={isStreaming} streamText={streamText}
             reasoningText={reasoningText}
             onApplyFix={onApplyFix}
+            onFixAllErrors={onFixAllErrors}
           />
         </div>
       </div>

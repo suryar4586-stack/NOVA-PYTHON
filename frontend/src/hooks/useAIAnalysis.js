@@ -1,6 +1,6 @@
 import { useState, useRef, useCallback } from "react";
 
-const INIT = { errorType: null, explanation: "", correctedCode: "", improvementTip: "", raw: "" };
+const INIT = { errorType: null, explanation: "", correctedCode: "", lineFixes: [], improvementTip: "", raw: "" };
 
 export function useAIAnalysis({ selectedModel }) {
   const [aiResult,      setAiResult]      = useState(INIT);
@@ -16,7 +16,13 @@ export function useAIAnalysis({ selectedModel }) {
     setIsStreaming(false); setStreamText(""); setReasoningText("");
   }, []);
 
-  const triggerAI = useCallback(async ({ code, markers = [], cursorLine = 1, runtimeError = null } = {}) => {
+  const triggerAI = useCallback(async ({
+    code,
+    markers = [],
+    cursorLine = 1,
+    runtimeError = null,
+    fixAll = false,
+  } = {}) => {
     if (!code?.trim()) return;
     abortRef.current?.abort?.();
     const ctrl = new AbortController();
@@ -26,6 +32,7 @@ export function useAIAnalysis({ selectedModel }) {
     setStreamText(""); setReasoningText(""); setAiResult(INIT);
 
     try {
+      let latestResult = null;
       const res = await fetch("/api/ai/analyze", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -33,6 +40,7 @@ export function useAIAnalysis({ selectedModel }) {
           code,
           markers: markers.map(m => ({ type: m.type, line: m.line, col: m.col, message: m.message })),
           cursorLine, isPartial: false, runtimeError,
+          fixAll,
           model: selectedModel,
         }),
         signal: ctrl.signal,
@@ -69,23 +77,27 @@ export function useAIAnalysis({ selectedModel }) {
             case "token":     setStreamText(p => p + (ev.text || "")); break;
             case "reasoning": setReasoningText(ev.text || "");         break;
             case "result":
-              setAiResult({
+              latestResult = {
                 errorType    : ev.errorType      || "NONE",
                 explanation  : ev.explanation    || "",
                 correctedCode: ev.correctedCode  || "",
+                lineFixes    : Array.isArray(ev.lineFixes) ? ev.lineFixes : [],
                 improvementTip: ev.improvementTip|| "",
                 raw          : ev.raw            || "",
-              });
+              };
+              setAiResult(latestResult);
               break;
             case "done":      setAiStatus("done"); setIsStreaming(false); break;
             case "error":     throw new Error(ev.message || "AI error");
           }
         }
       }
+      return latestResult;
     } catch (err) {
       if (err.name === "AbortError") return;
       console.error("[AIAnalysis]", err.message);
       setAiStatus("error"); setIsStreaming(false);
+      return null;
     }
   }, [selectedModel]);
 

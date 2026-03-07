@@ -36,6 +36,11 @@
 .monaco-editor-background,
 .monaco-editor .margin { background-color: var(--s1) !important; }
 
+.ic-fixed-line {
+  background: linear-gradient(90deg, rgba(0,229,200,.18), rgba(0,229,200,.05)) !important;
+  border-left: 2px solid rgba(0,229,200,.7);
+}
+
 /* ── Typewriter cursor ─────────────────────────────────── */
 .typewriter::after {
   content: "█";

@@ -2,6 +2,7 @@ import { useRef, useCallback, useEffect, memo } from "react";
 import Editor from "@monaco-editor/react";
 
 // ── Custom Monaco theme ───────────────────────────────────
+ 
 const IC_THEME = {
   base: "vs-dark", inherit: true,
   rules: [
@@ -73,10 +74,11 @@ function getHint(msg) {
 }
 
 export default memo(function EditorPane({
-  code, markers = [], onChange, onCursorChange, isAnalyzing, onRun, onAIAnalyze,
+  code, markers = [], fileName = "main.py", language = "python", onChange, onCursorChange, isAnalyzing, modifiedLines = [], liveErrorCount = 0, lineErrors = [], onRun, onAIAnalyze,
 }) {
   const moRef = useRef(null);
   const edRef = useRef(null);
+  const fixDecorRef = useRef([]);
 
   // Sync markers whenever they change
   useEffect(() => {
@@ -93,6 +95,20 @@ export default memo(function EditorPane({
       source         : mk.source  || "IntelliCode",
     })));
   }, [markers]);
+
+  useEffect(() => {
+    if (!moRef.current || !edRef.current) return;
+    const monaco = moRef.current;
+    const editor = edRef.current;
+
+    const nextDecorations = modifiedLines.map((line) => ({
+      range: new monaco.Range(line, 1, line, 1),
+      options: { isWholeLine: true, className: "ic-fixed-line" },
+    }));
+
+    fixDecorRef.current = editor.deltaDecorations(fixDecorRef.current, nextDecorations);
+    if (modifiedLines.length > 0) editor.revealLineInCenter(modifiedLines[0]);
+  }, [modifiedLines]);
 
   const handleMount = useCallback((editor, monaco) => {
     edRef.current = editor;
@@ -135,28 +151,40 @@ export default memo(function EditorPane({
         style={{ background:"var(--s2)", borderBottom:"1px solid var(--sb)" }}>
         <div className="flex items-center gap-2">
           <span className="text-xs font-code tracking-widest" style={{ color:"var(--ghost)" }}>EDITOR</span>
-          {isAnalyzing && (
-            <span className="flex items-center gap-1.5 text-xs font-code px-2 py-0.5 rounded"
-              style={{ background:"rgba(126,207,255,.08)", border:"1px solid rgba(126,207,255,.2)", color:"var(--ice)" }}>
+          <span className="flex items-center gap-1.5 text-xs font-code px-2 py-0.5 rounded"
+            style={{ background:"rgba(126,207,255,.08)", border:"1px solid rgba(126,207,255,.2)", color:"var(--ice)" }}>
+            {isAnalyzing && (
               <svg className="animate-spin" width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
                 <circle cx="12" cy="12" r="10" strokeOpacity=".2"/>
                 <path d="M12 2a10 10 0 0 1 10 10" strokeLinecap="round"/>
               </svg>
-              VALIDATING
-            </span>
-          )}
+            )}
+            VALIDATING • Errors: {liveErrorCount}
+          </span>
         </div>
         <div className="flex items-center gap-1.5 px-2.5 py-1 text-xs font-code"
           style={{ background:"var(--s1)", border:"1px solid var(--sb)", borderBottom:"none", borderRadius:"4px 4px 0 0", color:"var(--ghost)" }}>
           <span className="w-2 h-2 rounded-full" style={{ background:"var(--amber)" }}/>
-          main.py
+          {fileName}
         </div>
       </div>
+
+      {lineErrors.length > 0 && (
+        <div className="px-4 py-2 space-y-1 text-xs font-code flex-shrink-0"
+          style={{ background:"rgba(240,64,64,.06)", borderBottom:"1px solid rgba(240,64,64,.25)", color:"var(--crimson)" }}>
+          {lineErrors.slice(0, 3).map((err) => (
+            <div key={`${err.line}-${err.message}`}>Line {err.line} → {err.message}</div>
+          ))}
+          {lineErrors.length > 3 && (
+            <div style={{ color:"var(--ghost)" }}>+{lineErrors.length - 3} more line errors</div>
+          )}
+        </div>
+      )}
 
       {/* Monaco */}
       <div className="flex-1 overflow-hidden">
         <Editor
-          height="100%" language="python" value={code}
+          height="100%" language={language} value={code}
           theme="ic-dark" options={OPTIONS}
           onChange={onChange} onMount={handleMount}
           loading={
