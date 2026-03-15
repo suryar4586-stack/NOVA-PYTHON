@@ -8,6 +8,8 @@ const { buildSystemPrompt, buildUserPrompt } = require("../services/promptBuilde
 const router = express.Router();
 
 const OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions";
+const TRACEBACK_LINE_RE = /\bline\s+(\d+)\b/i;
+const PY_ERROR_RE = /\b([A-Za-z_]\w*Error)\s*:\s*([^\n]+)/;
 
 // ── Allowed models ─────────────────────────────────────────
 const MODELS = [
@@ -37,6 +39,7 @@ router.post("/analyze", aiLimiter, validateCodeBody, async (req, res) => {
     cursorLine  = 0,
     isPartial   = false,
     runtimeError= null,
+    fixAll      = false,
     model       = process.env.OPENROUTER_DEFAULT_MODEL || "deepseek/deepseek-r1-0528",
   } = req.body;
 
@@ -73,6 +76,7 @@ router.post("/analyze", aiLimiter, validateCodeBody, async (req, res) => {
     markers,
     cursorLine,
     isPartial,
+    fixAll: Boolean(fixAll),
     runtimeError: runtimeError ? sanitizeForPrompt(runtimeError) : null,
   });
 
@@ -89,7 +93,8 @@ router.post("/analyze", aiLimiter, validateCodeBody, async (req, res) => {
       body: JSON.stringify({
         model      : selectedModel,
         stream     : true,
-        temperature: isReasoning ? 0.6 : 0.2,  // R1 recommended temp is higher
+        temperature: 0.1,
+        top_p      : 0.2,
         max_tokens : 4000,                       // R1 needs room for think block + answer
         messages   : [
           { role: "system", content: systemPrompt },
@@ -191,7 +196,7 @@ router.post("/analyze", aiLimiter, validateCodeBody, async (req, res) => {
                 : fullText)
             : fullText;
 
-          const structured = parseStructuredResponse(cleanText);
+          const structured = parseStructuredResponse(cleanText, code);
           send("result", structured);
           send("done",   { model: selectedModel, totalChars: cleanText.length, timestamp: Date.now() });
         }
@@ -203,7 +208,7 @@ router.post("/analyze", aiLimiter, validateCodeBody, async (req, res) => {
       const cleanText = isReasoning && fullText.includes("</think>")
         ? fullText.slice(fullText.indexOf("</think>") + 8).trimStart()
         : fullText;
-      send("result", parseStructuredResponse(cleanText));
+      send("result", parseStructuredResponse(cleanText, code));
       send("done",   { model: selectedModel, timestamp: Date.now() });
     }
   } catch (streamErr) {
@@ -215,32 +220,194 @@ router.post("/analyze", aiLimiter, validateCodeBody, async (req, res) => {
 });
 
 // ── Parse the four-section structured response ────────────
-function parseStructuredResponse(text) {
+function parseStructuredResponse(text, sourceCode = "") {
   const extract = (tag) => {
     const re = new RegExp(`\\[${tag}\\]\\s*([\\s\\S]*?)(?=\\[[A-Z_]+\\]|$)`, "i");
     const m  = text.match(re);
     return m ? m[1].trim() : "";
   };
+  const extractLabel = (label) => {
+    const escaped = label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const labels = ["Error Type", "Line", "Line Number", "Error Message", "Explanation", "Simple Explanation", "Suggested Fix", "Fixed Code", "Improvement Tip", "Program Explanation"];
+    const other = labels
+      .filter((l) => l !== label)
+      .map((l) => l.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+    const re = new RegExp(
+      `(?:^|\\n)\\s*${escaped}\\s*(?:\\([^)]*\\))?\\s*[:\\-]\\s*([\\s\\S]*?)(?=\\n\\s*(?:${other.join("|")})\\s*(?:\\([^)]*\\))?\\s*[:\\-]|$)`,
+      "i"
+    );
+    const m = text.match(re);
+    return m ? m[1].trim() : "";
+  };
 
-  const rawType = extract("ERROR_TYPE").toUpperCase();
+  const parseFixes = (raw) => {
+    if (!raw) return [];
+    const cleaned = raw
+      .replace(/^```(?:json)?\n?/i, "")
+      .replace(/\n?```$/m, "")
+      .trim();
+    try {
+      const parsed = JSON.parse(cleaned);
+      if (!Array.isArray(parsed)) return [];
+      const asLine = (value) => {
+        if (Number.isInteger(value)) return value;
+        if (typeof value !== "string") return null;
+        const n = Number.parseInt(value, 10);
+        return Number.isInteger(n) ? n : null;
+      };
+      return parsed
+        .map((f) => ({
+          startLine: asLine(f?.startLine ?? f?.start_line ?? f?.line),
+          endLine  : asLine(f?.endLine ?? f?.end_line ?? f?.line),
+          oldCode  : typeof f?.oldCode === "string" ? f.oldCode
+            : typeof f?.old_code === "string" ? f.old_code
+            : "",
+          newCode  : typeof f?.newCode === "string" ? f.newCode
+            : typeof f?.new_code === "string" ? f.new_code
+            : "",
+        }))
+        .filter((f) => Number.isInteger(f.startLine) && Number.isInteger(f.endLine) && f.startLine > 0 && f.endLine >= f.startLine);
+    } catch {
+      return [];
+    }
+  };
+
+  const parseAnalysisBlocks = (rawText, codeText) => {
+    const lines = String(codeText || "").replace(/\r/g, "").split("\n");
+    const blockRe = /Error\s+\d+\s*\n\s*Line:\s*(\d+)\s*\n\s*Error Type:\s*([^\n]+)\s*\n[\s\S]*?Problem:\s*([\s\S]*?)\n\s*Fix:\s*([\s\S]*?)(?=\n\s*---\s*(?:\n|$)|\n\s*Error\s+\d+\s*\n|$)/gi;
+    const parsed = [];
+    let m;
+    while ((m = blockRe.exec(rawText)) !== null) {
+      const line = Number.parseInt(m[1], 10);
+      if (!Number.isInteger(line) || line <= 0 || line > lines.length) continue;
+      const type = String(m[2] || "").trim();
+      const problem = String(m[3] || "").trim();
+      const fixLine = String(m[4] || "").replace(/\r/g, "").trim();
+      if (!fixLine) continue;
+      parsed.push({
+        line,
+        type,
+        problem,
+        fixLine,
+      });
+    }
+    const lineFixes = parsed.map((item) => ({
+      startLine: item.line,
+      endLine: item.line,
+      oldCode: lines[item.line - 1] ?? "",
+      newCode: item.fixLine,
+    }));
+    return { parsed, lineFixes };
+  };
+
+  const parseRunResultBlocks = (rawText, codeText) => {
+    const lines = String(codeText || "").replace(/\r/g, "").split("\n");
+    const blockRe = /(?:^|\n)\s*(?:Error\s+\d+\s*\n)?\s*Error Type:\s*([^\n]+)\s*\n\s*Line:\s*(\d+)\s*\n\s*Error Message:\s*([\s\S]*?)\n\s*Fix:\s*([\s\S]*?)(?=\n\s*(?:Error\s+\d+\s*\n)?\s*Error Type:|\n\s*Program Explanation:|\n\s*Code executed successfully\.?|\s*$)/gi;
+    const parsed = [];
+    let m;
+    while ((m = blockRe.exec(rawText)) !== null) {
+      const type = String(m[1] || "").trim();
+      const line = Number.parseInt(m[2], 10);
+      if (!Number.isInteger(line) || line <= 0 || line > lines.length) continue;
+      const message = String(m[3] || "").trim();
+      const fixLine = String(m[4] || "").replace(/\r/g, "").trim();
+      if (!fixLine) continue;
+      parsed.push({ type, line, message, fixLine });
+    }
+    const lineFixes = parsed.map((item) => ({
+      startLine: item.line,
+      endLine: item.line,
+      oldCode: lines[item.line - 1] ?? "",
+      newCode: item.fixLine,
+    }));
+    return { parsed, lineFixes };
+  };
+
+  const applyFixesToCode = (codeText, fixes = []) => {
+    const lines = String(codeText || "").replace(/\r/g, "").split("\n");
+    const sorted = [...fixes].sort((a, b) => b.startLine - a.startLine);
+    sorted.forEach((f) => {
+      const idx = f.startLine - 1;
+      if (idx < 0 || idx >= lines.length) return;
+      lines.splice(idx, 1, String(f.newCode ?? ""));
+    });
+    return lines.join("\n");
+  };
+
+  const tracebackLine = (() => {
+    const m = text.match(TRACEBACK_LINE_RE);
+    return m ? Number.parseInt(m[1], 10) : null;
+  })();
+  const tracebackErr = (() => {
+    const m = text.match(PY_ERROR_RE);
+    return m ? { type: m[1], message: m[2].trim() } : null;
+  })();
+
+  const rawType = (extract("ERROR_TYPE") || extractLabel("Error Type") || (tracebackErr?.type ?? "")).toUpperCase();
   let errorType = "NONE";
   if      (rawType.includes("SYNTAX"))  errorType = "SYNTAX";
   else if (rawType.includes("LOGIC"))   errorType = "LOGIC";
   else if (rawType.includes("RUNTIME")) errorType = "RUNTIME";
   else if (rawType.includes("STYLE"))   errorType = "STYLE";
+  else if (rawType.includes("NAME"))    errorType = "RUNTIME";
+  else if (rawType.includes("TYPE"))    errorType = "RUNTIME";
+  else if (rawType.includes("VALUE"))   errorType = "RUNTIME";
+  else if (rawType.includes("INDEX"))   errorType = "RUNTIME";
+  else if (rawType.includes("KEY"))     errorType = "RUNTIME";
   else if (rawType.includes("NONE"))    errorType = "NONE";
 
-  const rawCode = extract("CORRECTED_CODE");
-  const correctedCode = rawCode
+  const lineFixes = parseFixes(extract("TARGETED_FIXES"));
+  const analysisParsed = lineFixes.length === 0 ? parseAnalysisBlocks(text, sourceCode) : { parsed: [], lineFixes: [] };
+  const runParsed = (lineFixes.length === 0 && analysisParsed.lineFixes.length === 0)
+    ? parseRunResultBlocks(text, sourceCode)
+    : { parsed: [], lineFixes: [] };
+  const finalLineFixes = lineFixes.length > 0
+    ? lineFixes
+    : (analysisParsed.lineFixes.length > 0 ? analysisParsed.lineFixes : runParsed.lineFixes);
+
+  // Backward-compat fallback for older model outputs.
+  const rawCode = extract("CORRECTED_CODE") || extractLabel("Fixed Code");
+  let correctedCode = rawCode
     .replace(/^```(?:python)?\n?/im, "")
     .replace(/\n?```$/m, "")
     .trim();
+  const labeledLine = Number.parseInt(extractLabel("Line Number") || extractLabel("Line"), 10);
+  const lineNumber = Number.isInteger(labeledLine) ? labeledLine : tracebackLine;
+  const errorMessage = extractLabel("Error Message") || (tracebackErr?.message ?? "");
+  const labeledExplanation = extractLabel("Explanation") || extractLabel("Simple Explanation");
+  const labeledFix = extractLabel("Suggested Fix");
+  const runProgramExplanation = extractLabel("Program Explanation");
+  const runSuccess = /Code executed successfully\.?/i.test(text);
+  const finalExplanation = extract("EXPLANATION")
+    || [
+      runSuccess ? "Code executed successfully." : "",
+      Number.isInteger(lineNumber) ? `Line ${lineNumber}.` : "",
+      errorMessage ? `Error: ${errorMessage}` : "",
+      labeledExplanation,
+      analysisParsed.parsed.length > 0 ? analysisParsed.parsed.map((item) => `Line ${item.line}: ${item.problem}`).join(" ") : "",
+      runParsed.parsed.length > 0 ? runParsed.parsed.map((item) => `Line ${item.line}: ${item.message}`).join(" ") : "",
+      runProgramExplanation || "",
+    ].filter(Boolean).join(" ");
+  const fallbackTip = (() => {
+    if (analysisParsed.parsed.length > 0) {
+      return "After fixing errors, run the program again and test different inputs to confirm each branch behaves as expected.";
+    }
+    if (finalLineFixes.length > 0) {
+      return "Use small functions and clear variable names so future bugs are easier to find and fix.";
+    }
+    return "Keep code readable with consistent naming and add a quick test case after each change.";
+  })();
+  const finalTip = extract("IMPROVEMENT_TIP") || extractLabel("Improvement Tip") || labeledFix || fallbackTip;
+  if (!correctedCode && finalLineFixes.length > 0 && sourceCode) {
+    correctedCode = applyFixesToCode(sourceCode, finalLineFixes);
+  }
 
   return {
     errorType,
-    explanation    : extract("EXPLANATION"),
+    explanation    : finalExplanation,
+    lineFixes: finalLineFixes,
     correctedCode,
-    improvementTip : extract("IMPROVEMENT_TIP"),
+    improvementTip : finalTip,
     raw            : text,
   };
 }

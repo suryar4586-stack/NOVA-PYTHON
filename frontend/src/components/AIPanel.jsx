@@ -36,9 +36,25 @@ function TargetedFixBlock({ aiResult, onApply }) {
   const lineFixes = Array.isArray(aiResult?.lineFixes) ? aiResult.lineFixes : [];
   const hasFixes = lineFixes.length > 0;
   const correctedCode = aiResult?.correctedCode || "";
+  const formatLineLabel = (fix) => (
+    fix.startLine === fix.endLine
+      ? `Line ${fix.startLine}`
+      : `Lines ${fix.startLine}-${fix.endLine}`
+  );
+  const toPlainText = (fixes) => fixes.map((fix, index) => {
+    const oldText = String(fix.oldCode ?? "").trimEnd() || "(empty)";
+    const newText = String(fix.newCode ?? "").trimEnd() || "(empty)";
+    return [
+      `Fix ${index + 1} - ${formatLineLabel(fix)}`,
+      "Before:",
+      oldText,
+      "After:",
+      newText,
+    ].join("\n");
+  }).join("\n\n");
 
   const doCopy = async () => {
-    const payload = hasFixes ? JSON.stringify(lineFixes, null, 2) : correctedCode;
+    const payload = hasFixes ? toPlainText(lineFixes) : correctedCode;
     await navigator.clipboard.writeText(payload).catch(() => {});
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
@@ -58,15 +74,29 @@ function TargetedFixBlock({ aiResult, onApply }) {
         className="flex items-center justify-between px-3 py-1.5 mb-px"
         style={{ background: "#050810", borderRadius: "6px 6px 0 0", border: "1px solid var(--faint)", borderBottom: "none" }}
       >
-        <span className="text-xs font-code" style={{ color: "var(--ghost)" }}>json</span>
+        <span className="text-xs font-code" style={{ color: "var(--ghost)" }}>patch preview</span>
         <div className="flex gap-1.5">
           <Chip onClick={() => onApply?.(aiResult)} color="var(--teal)">FIX IT</Chip>
           <Chip onClick={doCopy} color="var(--muted)">{copied ? "COPIED" : "COPY"}</Chip>
         </div>
       </div>
-      <pre className="ai-code" style={{ borderRadius: "0 0 6px 6px" }}>
-        {JSON.stringify(lineFixes, null, 2)}
-      </pre>
+      <div className="ai-code space-y-2" style={{ borderRadius: "0 0 6px 6px" }}>
+        {lineFixes.map((fix, index) => (
+          <div key={`${fix.startLine}-${fix.endLine}-${index}`} className="rounded border p-2" style={{ borderColor: "var(--faint)" }}>
+            <div className="text-xs font-code mb-2" style={{ color: "var(--ice)" }}>
+              {`Fix ${index + 1} - ${formatLineLabel(fix)}`}
+            </div>
+            <div className="text-[11px] font-code mb-1" style={{ color: "var(--muted)" }}>Before</div>
+            <pre className="text-xs font-code whitespace-pre-wrap mb-2" style={{ color: "var(--ghost)" }}>
+              {String(fix.oldCode ?? "").trimEnd() || "(empty)"}
+            </pre>
+            <div className="text-[11px] font-code mb-1" style={{ color: "var(--teal)" }}>After</div>
+            <pre className="text-xs font-code whitespace-pre-wrap" style={{ color: "var(--text)" }}>
+              {String(fix.newCode ?? "").trimEnd() || "(empty)"}
+            </pre>
+          </div>
+        ))}
+      </div>
     </div>
   );
 }
@@ -205,11 +235,6 @@ export default memo(function AIPanel({
               <TargetedFixBlock aiResult={aiResult} onApply={onApplyFix} />
             </Section>
 
-            <Section label="IMPROVEMENT TIP" color="var(--amber)" bg="rgba(245,166,35,.05)" border="rgba(245,166,35,.15)">
-              <p className="text-sm leading-relaxed font-ui" style={{ color: "var(--text)" }}>
-                <FormatText text={aiResult.improvementTip || "-"} />
-              </p>
-            </Section>
           </>
         )}
 

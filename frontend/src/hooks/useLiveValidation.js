@@ -17,6 +17,18 @@ const PY_BUILTINS = new Set([
 const KNOWN_WORDS = [...PY_KEYWORDS, ...PY_BUILTINS];
 const BLOCK_STARTERS = /^(if|elif|else|for|while|def|class|try|except|finally|with|match|case)\b/;
 
+function scanLineStructure(line = "") {
+  let depth = 0;
+  let hasTopLevelColon = false;
+  for (let i = 0; i < line.length; i += 1) {
+    const ch = line[i];
+    if (ch === "(" || ch === "[" || ch === "{") depth += 1;
+    else if ((ch === ")" || ch === "]" || ch === "}") && depth > 0) depth -= 1;
+    else if (ch === ":" && depth === 0) hasTopLevelColon = true;
+  }
+  return { hasTopLevelColon, endsWithOpenGroup: depth > 0 };
+}
+
 function isOneEditAway(a, b) {
   if (a === b) return false;
   if (Math.abs(a.length - b.length) > 1) return false;
@@ -234,7 +246,9 @@ export function useLiveValidation(code) {
         }
       }
 
-      if (BLOCK_STARTERS.test(trimmed) && !trimmed.endsWith(":")) {
+      const { hasTopLevelColon, endsWithOpenGroup } = scanLineStructure(line);
+      const explicitContinuation = /\\\s*$/.test(line);
+      if (BLOCK_STARTERS.test(trimmed) && !hasTopLevelColon && !endsWithOpenGroup && !explicitContinuation) {
         pushError(lineNumber, 1, line.length + 1, "Missing ':' at end of block statement");
       }
 
@@ -265,11 +279,14 @@ export function useLiveValidation(code) {
 
     const lineErrors = [];
     const seenLines = new Set();
-    markers.forEach((m) => {
+    markers
+      .slice()
+      .sort((a, b) => (a.line - b.line) || (a.col - b.col))
+      .forEach((m) => {
       if (seenLines.has(m.line)) return;
       seenLines.add(m.line);
       lineErrors.push({ line: m.line, message: m.message });
-    });
+      });
 
     return {
       liveMarkers: markers,

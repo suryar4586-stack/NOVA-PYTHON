@@ -47,6 +47,12 @@ function extractInputPromptTemplate(code = "") {
 }
 
 function extractInputValue(prompt = "", raw = "") {
+  const normalizePromptLabel = (s) => String(s ?? "")
+    .toLowerCase()
+    .replace(/\{[^}]*\}/g, "")
+    .replace(/\d+/g, "")
+    .replace(/[^a-z]+/g, " ")
+    .trim();
   const text = String(raw ?? "");
   const p = String(prompt ?? "").trim();
   if (!p) return text.trim();
@@ -57,6 +63,9 @@ function extractInputValue(prompt = "", raw = "") {
     const right = text.slice(colon + 1).trim();
     const pLow = p.replace(/:\s*$/, "").trim().toLowerCase();
     if (pLow && (pLow === left || left.includes(pLow))) return right;
+    const leftNorm = normalizePromptLabel(left);
+    const pNorm = normalizePromptLabel(pLow);
+    if (pNorm && leftNorm && pNorm === leftNorm) return right;
   }
   return text.trim();
 }
@@ -74,6 +83,7 @@ function hasMissingStdinValues(stdinPromptTemplate = "", stdinValue = "") {
 
 function applyLineFixes(sourceCode, lineFixes = []) {
   const lines = sourceCode.split("\n");
+  const normalizeBlock = (text) => String(text ?? "").replace(/\r/g, "").trimEnd();
   const sorted = [...lineFixes]
     .filter((f) => Number.isInteger(f?.startLine) && Number.isInteger(f?.endLine))
     .sort((a, b) => b.startLine - a.startLine);
@@ -87,11 +97,14 @@ function applyLineFixes(sourceCode, lineFixes = []) {
     const deleteCount = end - start + 1;
     const currentBlock = lines.slice(startIdx, startIdx + deleteCount).join("\n");
     const expectedOld = String(fix.oldCode ?? "");
-    if (expectedOld && expectedOld !== currentBlock) {
+    const oldMatchesExactly = expectedOld === currentBlock;
+    const oldMatchesTrimmed = normalizeBlock(expectedOld) === normalizeBlock(currentBlock);
+    if (expectedOld && !oldMatchesExactly && !oldMatchesTrimmed) {
       rejected.push(start);
       continue;
     }
-    const nextLines = String(fix.newCode ?? "").split("\n");
+    const nextRaw = String(fix.newCode ?? "");
+    const nextLines = nextRaw.length > 0 ? nextRaw.split("\n") : [];
     lines.splice(startIdx, deleteCount, ...nextLines);
     for (let i = 0; i < nextLines.length; i += 1) changed.push(start + i);
   }
@@ -101,6 +114,27 @@ function applyLineFixes(sourceCode, lineFixes = []) {
     changedLines: [...new Set(changed)].sort((a, b) => a - b),
     rejectedLines: [...new Set(rejected)].sort((a, b) => a - b),
   };
+}
+
+function normalizeLineFixes(rawFixes = []) {
+  return rawFixes
+    .map((fix) => {
+      const startLineRaw = fix?.startLine ?? fix?.start_line ?? fix?.line;
+      const endLineRaw = fix?.endLine ?? fix?.end_line ?? fix?.line;
+      const startLine = Number.parseInt(startLineRaw, 10);
+      const endLine = Number.parseInt(endLineRaw, 10);
+      return {
+        startLine,
+        endLine,
+        oldCode: typeof fix?.oldCode === "string" ? fix.oldCode
+          : typeof fix?.old_code === "string" ? fix.old_code
+          : "",
+        newCode: typeof fix?.newCode === "string" ? fix.newCode
+          : typeof fix?.new_code === "string" ? fix.new_code
+          : "",
+      };
+    })
+    .filter((fix) => Number.isInteger(fix.startLine) && Number.isInteger(fix.endLine) && fix.startLine > 0 && fix.endLine >= fix.startLine);
 }
 
 export default function App() {
@@ -248,7 +282,7 @@ export default function App() {
   }, [code, currentFileName]);
   const handleAIAnalyze    = useCallback(() => {
     setRightTab("ai");
-    triggerAI({ code, markers, cursorLine, runtimeError });
+    triggerAI({ code, markers, cursorLine, runtimeError, fixAll: true });
   }, [code, markers, cursorLine, runtimeError, triggerAI]);
   const handleRun          = useCallback(() => {
     if (hasInputCalls && hasMissingStdinValues(stdinPromptTemplate, stdinValue)) {
@@ -271,7 +305,7 @@ export default function App() {
     lastAutoStdinRef.current = "";
   }, [clearOutput, hasInputCalls, stdinPromptTemplate]);
   const handleApplyFix     = useCallback((result) => {
-    const fixes = Array.isArray(result?.lineFixes) ? result.lineFixes : [];
+    const fixes = normalizeLineFixes(Array.isArray(result?.lineFixes) ? result.lineFixes : []);
     if (fixes.length === 0) {
       setFixStatus("No targeted line fix was returned.");
       return;
@@ -281,8 +315,8 @@ export default function App() {
     setCode(applied.code);
     setModifiedLines(applied.changedLines);
     if (applied.changedLines.length > 0) {
-      if (applied.changedLines.length === 1) setFixStatus(`✔ Fixed error on line ${applied.changedLines[0]}`);
-      else setFixStatus(`✔ Fixed lines ${applied.changedLines[0]}-${applied.changedLines[applied.changedLines.length - 1]}`);
+      if (applied.changedLines.length === 1) setFixStatus(`Fixed error on line ${applied.changedLines[0]}`);
+      else setFixStatus(`Fixed lines ${applied.changedLines[0]}-${applied.changedLines[applied.changedLines.length - 1]}`);
     } else if (applied.rejectedLines.length > 0) {
       setFixStatus(`Patch skipped: editor content changed near line ${applied.rejectedLines[0]}.`);
     } else {
@@ -293,19 +327,31 @@ export default function App() {
     setRightTab("ai");
     const result = await triggerAI({ code, markers, cursorLine, runtimeError, fixAll: true });
     if (!result) return;
-    const fixes = Array.isArray(result.lineFixes) ? result.lineFixes : [];
-    if (fixes.length === 0) {
-      setFixStatus("No syntax fixes were returned.");
+    const fixes = normalizeLineFixes(Array.isArray(result.lineFixes) ? result.lineFixes : []);
+
+    if (fixes.length > 0) {
+      const applied = applyLineFixes(code, fixes);
+      setCode(applied.code);
+      setModifiedLines(applied.changedLines);
+      if (applied.changedLines.length > 0) {
+        setFixStatus("All detected errors fixed successfully.");
+        return;
+      }
+      if (applied.rejectedLines.length > 0) {
+        setFixStatus(`Patch skipped: editor content changed near line ${applied.rejectedLines[0]}.`);
+        return;
+      }
+    }
+
+    const corrected = typeof result.correctedCode === "string" ? result.correctedCode.trim() : "";
+    if (corrected) {
+      setCode(corrected);
+      setModifiedLines([]);
+      setFixStatus("Applied full corrected code from AI.");
       return;
     }
-    const applied = applyLineFixes(code, fixes);
-    setCode(applied.code);
-    setModifiedLines(applied.changedLines);
-    if (applied.changedLines.length > 0) {
-      setFixStatus("✔ All detected errors fixed successfully.");
-    } else if (applied.rejectedLines.length > 0) {
-      setFixStatus(`Patch skipped: editor content changed near line ${applied.rejectedLines[0]}.`);
-    }
+
+    setFixStatus("No syntax fixes were returned.");
   }, [code, markers, cursorLine, runtimeError, triggerAI]);
 
   const errCount  = markers.filter(m => m.severity === 8  || m.type === "error").length;
@@ -384,3 +430,4 @@ export default function App() {
     </div>
   );
 }
+
